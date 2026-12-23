@@ -22,6 +22,15 @@ DISTRUSTED_E_TUGRA_ROOTS = {
     ),
 }
 
+# SHA-256 fingerprints of the GLOBALTRUST root certificates that must no longer
+# be trusted (CVE-2024-39689).
+DISTRUSTED_GLOBALTRUST_ROOTS = {
+    "GLOBALTRUST 2020": (
+        "9a296a5182d1d451a2e37f439b74daafa267523329f90f9a0d2007c334e23c9a"
+    ),
+}
+GLOBALTRUST_ORGANIZATION = "e-commerce monitoring GmbH"
+
 _PEM_CERT_RE = re.compile(
     r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", re.S
 )
@@ -63,3 +72,28 @@ class TestCertifi(unittest.TestCase):
         fingerprints = {_sha256(der) for der in loaded}
         for label, fingerprint in DISTRUSTED_E_TUGRA_ROOTS.items():
             assert fingerprint not in fingerprints, label
+
+    def test_globaltrust_roots_not_in_bundle(self) -> None:
+        content = certifi.contents()
+        pem_bodies = _PEM_CERT_RE.findall(content)
+        assert len(pem_bodies) == content.count("-----BEGIN CERTIFICATE-----")
+        assert pem_bodies
+
+        fingerprints = {_sha256(base64.b64decode(body)) for body in pem_bodies}
+        for label, fingerprint in DISTRUSTED_GLOBALTRUST_ROOTS.items():
+            assert fingerprint not in fingerprints, label
+            assert '# Label: "%s"' % label not in content, label
+        assert "O=%s" % GLOBALTRUST_ORGANIZATION not in content
+
+    def test_globaltrust_roots_not_trusted_by_ssl_context(self) -> None:
+        context = ssl.create_default_context(cafile=certifi.where())
+        loaded = context.get_ca_certs(binary_form=True)
+        assert loaded
+
+        fingerprints = {_sha256(der) for der in loaded}
+        for label, fingerprint in DISTRUSTED_GLOBALTRUST_ROOTS.items():
+            assert fingerprint not in fingerprints, label
+
+        for ca in context.get_ca_certs():
+            subject = dict(rdn[0] for rdn in ca["subject"])
+            assert subject.get("organizationName") != GLOBALTRUST_ORGANIZATION
