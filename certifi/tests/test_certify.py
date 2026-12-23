@@ -31,6 +31,14 @@ DISTRUSTED_GLOBALTRUST_ROOTS = {
 }
 GLOBALTRUST_ORGANIZATION = "e-commerce monitoring GmbH"
 
+# SHA-256 fingerprints of the emSign root certificates that must no longer be
+# trusted (CVE-2026-144304).
+DISTRUSTED_EMSIGN_ROOTS = {
+    "emSign ECC Root CA - G3": (
+        "86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b"
+    ),
+}
+
 _PEM_CERT_RE = re.compile(
     r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", re.S
 )
@@ -97,3 +105,28 @@ class TestCertifi(unittest.TestCase):
         for ca in context.get_ca_certs():
             subject = dict(rdn[0] for rdn in ca["subject"])
             assert subject.get("organizationName") != GLOBALTRUST_ORGANIZATION
+
+    def test_emsign_roots_not_in_bundle(self) -> None:
+        content = certifi.contents()
+        pem_bodies = _PEM_CERT_RE.findall(content)
+        assert len(pem_bodies) == content.count("-----BEGIN CERTIFICATE-----")
+        assert pem_bodies
+
+        fingerprints = {_sha256(base64.b64decode(body)) for body in pem_bodies}
+        for label, fingerprint in DISTRUSTED_EMSIGN_ROOTS.items():
+            assert fingerprint not in fingerprints, label
+            assert '# Label: "%s"' % label not in content, label
+            assert "CN=%s " % label not in content, label
+
+    def test_emsign_roots_not_trusted_by_ssl_context(self) -> None:
+        context = ssl.create_default_context(cafile=certifi.where())
+        loaded = context.get_ca_certs(binary_form=True)
+        assert loaded
+
+        fingerprints = {_sha256(der) for der in loaded}
+        for label, fingerprint in DISTRUSTED_EMSIGN_ROOTS.items():
+            assert fingerprint not in fingerprints, label
+
+        for ca in context.get_ca_certs():
+            subject = dict(rdn[0] for rdn in ca["subject"])
+            assert subject.get("commonName") not in DISTRUSTED_EMSIGN_ROOTS
